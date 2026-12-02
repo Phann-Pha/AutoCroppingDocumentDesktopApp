@@ -3,8 +3,10 @@ package com.domain.pha.app;
 import com.domain.pha.app.ui.MainFrame;
 import com.domain.pha.documentscanner.core.config.DocumentScannerConfig;
 import com.domain.pha.documentscanner.core.config.FileUtils;
+import com.domain.pha.documentscanner.core.evaluation.CvatReceiptDataset;
 import com.domain.pha.documentscanner.core.evaluation.DetectionEvaluator;
 import com.domain.pha.documentscanner.core.evaluation.LabeledSample;
+import com.domain.pha.documentscanner.core.evaluation.ReceiptBenchmark;
 import com.domain.pha.documentscanner.core.evaluation.SyntheticCardGenerator;
 import com.domain.pha.documentscanner.core.evaluation.SyntheticCardGenerator.Difficulty;
 import com.domain.pha.documentscanner.core.manager.DocumentScannerManager;
@@ -25,6 +27,7 @@ import java.util.List;
  *   --generate &lt;outputDir&gt; [count] [EASY|NORMAL|HARD]   mock-card photos + ground_truth.csv
  *   --evaluate &lt;datasetDir&gt; [tolerancePx]              uses ground_truth.csv
  *   --evaluate-synthetic [countPerLevel] [seed]
+ *   --evaluate-receipts &lt;datasetDir&gt; [overlayDir]     Kaggle receipts (CVAT annotations.xml)
  * </pre>
  */
 public final class Main {
@@ -89,6 +92,10 @@ public final class Main {
                 }
                 return 0;
             }
+            case "--evaluate-receipts" -> {
+                require(a, 2);
+                return evaluateReceipts(new File(a.get(1)), a.size() > 2 ? new File(a.get(2)) : null);
+            }
             default -> {
                 System.err.println("""
                         Usage:
@@ -96,7 +103,8 @@ public final class Main {
                           --batch <inputDir> <outputDir> [--type ID_CARD|A4_PAPER|ANY]
                           --generate <outputDir> [count] [EASY|NORMAL|HARD]
                           --evaluate <datasetDir> [tolerancePx]             (needs ground_truth.csv)
-                          --evaluate-synthetic [countPerLevel] [seed]""");
+                          --evaluate-synthetic [countPerLevel] [seed]
+                          --evaluate-receipts <datasetDir> [overlayDir]     (Kaggle receipts, annotations.xml)""");
                 return 2;
             }
         }
@@ -127,6 +135,23 @@ public final class Main {
         }
         System.out.printf("%nCropped %d / %d images (%d low-confidence, please check); %d need manual corners in the GUI.%n",
                 ok, files.length, review, files.length - ok);
+        return 0;
+    }
+
+    private static int evaluateReceipts(File dir, File overlayDir) throws DocumentScannerException {
+        new DocumentScannerManager(DocumentScannerConfig.defaults()); // loads OpenCV
+        List<CvatReceiptDataset.ReceiptSample> samples = CvatReceiptDataset.load(dir);
+        long cut = samples.stream().filter(CvatReceiptDataset.ReceiptSample::cutOff).count();
+        System.out.printf("Loaded %d receipt photos from %s (%d extend past the image border)%n%n", samples.size(), dir, cut);
+        List<ReceiptBenchmark.Result> results = new java.util.ArrayList<>();
+        for (var e : ReceiptBenchmark.defaultConfigs().entrySet()) {
+            ReceiptBenchmark.Result r = ReceiptBenchmark.run(e.getKey(), e.getValue(), samples, overlayDir);
+            System.out.println(r.table());
+            results.add(r);
+        }
+        System.out.println("== Summary ==");
+        results.forEach(r -> System.out.println(r.summaryLine()));
+        if (overlayDir != null) System.out.println("\nOverlays and crops written to " + overlayDir.getAbsolutePath());
         return 0;
     }
 
