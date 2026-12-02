@@ -19,6 +19,15 @@ the perspective, and exports a clean, straightened crop. Built for the DIPA cour
 
 ---
 
+## Real-photo benchmark (Kaggle receipts)
+
+The branch `test/kaggle-receipts-dataset` adds a loader and benchmark for the Kaggle
+*OCR Receipts Text Detection* dataset (20 annotated photos, CC BY-NC-ND 4.0, not committed).
+Run `scripts/download_receipts_dataset.sh`, then `--evaluate-receipts <dir> [overlayDir]`.
+Results and review: [`docs/datasets/kaggle-ocr-receipts.md`](docs/datasets/kaggle-ocr-receipts.md).
+
+---
+
 ## Project structure
 
 The layout follows the reference SDK structure (`docs/simple_structure`): an `app` module
