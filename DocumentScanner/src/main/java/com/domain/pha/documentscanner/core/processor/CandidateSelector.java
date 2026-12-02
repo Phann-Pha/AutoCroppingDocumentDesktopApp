@@ -18,11 +18,21 @@ import java.util.Optional;
  * outermost of these nested rectangles, a candidate that <i>contains</i> the current choice, is
  * clearly larger, well supported by edges, fits the expected aspect ratio at least as well and is
  * not much worse in score replaces it.
+ * <p>
+ * Two guards keep that rule from swapping a correct document for the surface it lies on:
+ * <ul>
+ *   <li>the outer candidate must itself look like a document boundary: edge support &gt;= 0.6 and
+ *       boundary contrast &gt;= {@value #MIN_OUTER_CONTRAST} (a table or shadow region bounded by
+ *       faint lines has low contrast);</li>
+ *   <li>a document with all four sides inside the photo cannot continue past it, so it is never
+ *       replaced by a candidate that runs along the image border.</li>
+ * </ul>
  */
 public final class CandidateSelector {
     private static final double MAX_SCORE_DROP = 0.25;
     private static final double MIN_AREA_GAIN = 1.25;
     private static final double MIN_OUTER_SUPPORT = 0.60;
+    private static final double MIN_OUTER_CONTRAST = 0.35;
     private static final double RATIO_SLACK = 0.02;
 
     private CandidateSelector() {
@@ -33,7 +43,8 @@ public final class CandidateSelector {
     }
 
     /**
-     * @param validator    when given, outer candidates must have edge support >= 0.6
+     * @param validator    when given, outer candidates must have edge support >= 0.6, boundary contrast
+     *                     >= 0.35, and must not reach the image border around a fully visible quad
      * @param targetAspect expected long/short ratio (0 = any); an outer candidate must match it at
      *                     least as well as the one it replaces, so a card lying on a placemat or a
      *                     sheet of paper is not swapped for the larger object underneath
@@ -52,7 +63,7 @@ public final class CandidateSelector {
                 if (c.score() < best.score() - MAX_SCORE_DROP) continue;
                 if (c.quad().area() < MIN_AREA_GAIN * current.quad().area()) continue;
                 if (!contains(c.quad(), current.quad())) continue;
-                if (validator != null && validator.edgeSupport(c.quad()) < MIN_OUTER_SUPPORT) continue;
+                if (validator != null && !plausibleOuter(c.quad(), current.quad(), validator)) continue;
                 if (targetAspect > 0 && aspectError(c.quad(), targetAspect) > aspectError(current.quad(), targetAspect) + RATIO_SLACK) continue;
                 if (chosen == null || c.score() > chosen.score()) chosen = c;
             }
@@ -62,6 +73,12 @@ public final class CandidateSelector {
             }
         }
         return Optional.of(current);
+    }
+
+    private static boolean plausibleOuter(Quad outer, Quad inner, QuadValidator validator) {
+        if (validator.edgeSupport(outer) < MIN_OUTER_SUPPORT) return false;
+        if (validator.boundaryContrast(outer) < MIN_OUTER_CONTRAST) return false;
+        return validator.frameSideCount(inner) > 0 || validator.frameSideCount(outer) == 0;
     }
 
     private static double aspectError(Quad q, double target) {

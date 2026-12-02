@@ -95,11 +95,15 @@ class ReceiptDatasetTest {
         assertEquals(20, samples.size());
 
         StringBuilder summary = new StringBuilder("\n== Kaggle receipts summary ==\n");
+        ReceiptBenchmark.Result any = null;
         for (Map.Entry<String, DocumentScannerConfig> e : ReceiptBenchmark.defaultConfigs().entrySet()) {
             ReceiptBenchmark.Result r = ReceiptBenchmark.run(e.getKey(), e.getValue(), samples, null);
             System.out.println(r.table());
             summary.append(r.summaryLine()).append('\n');
+            if (e.getKey().equals("ANY")) any = r;
         }
         System.out.println(summary);
+        // Regression floor: 9/20 before the frame-aware selector fix (docs/datasets/kaggle-ocr-receipts.md).
+        assertTrue(any.passed() >= 14, "ANY config regressed on real receipts:\n" + any.table());
     }
 }
