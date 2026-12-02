@@ -38,6 +38,8 @@ public final class CandidateSelector {
     private static final double NEAR_DUP_SCORE_DROP = 0.15;
     private static final double NEAR_DUP_MIN_SUPPORT = 0.90;
     private static final double MIN_SHARPNESS = 0.70;
+    /** Edge sharpness relative to the current quad's that an outer near-duplicate must reach. */
+    private static final double RELATIVE_SHARPNESS = 0.90;
 
     private CandidateSelector() {
     }
@@ -84,6 +86,9 @@ public final class CandidateSelector {
     private static DetectionResult nearDuplicateOuter(List<DetectionResult> candidates, DetectionResult current,
                                                       DetectionResult best, QuadValidator validator, double targetAspect) {
         double currentSupport = validator.edgeSupport(current.quad());
+        // Blur adaptation: under motion blur or defocus every edge is a ramp, so the true card
+        // edge is as soft as the inner quad's edges. Judge sharpness relative to the current quad.
+        double minSharpness = Math.min(MIN_SHARPNESS, RELATIVE_SHARPNESS * validator.edgeSharpness(current.quad()));
         DetectionResult chosen = null;
         for (DetectionResult c : candidates) {
             double gain = c.quad().area() / current.quad().area();
@@ -94,7 +99,7 @@ public final class CandidateSelector {
             double support = validator.edgeSupport(c.quad());
             if (support < NEAR_DUP_MIN_SUPPORT || support < currentSupport) continue;
             if (!plausibleOuter(c.quad(), current.quad(), validator)) continue;
-            if (validator.edgeSharpness(c.quad()) < MIN_SHARPNESS) continue;
+            if (validator.edgeSharpness(c.quad()) < minSharpness) continue;
             if (chosen == null || c.score() > chosen.score()) chosen = c;
         }
         return chosen;

@@ -4,10 +4,13 @@ import com.domain.pha.documentscanner.core.model.Quad;
 import org.opencv.core.Core;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
+import org.opencv.core.MatOfByte;
+import org.opencv.core.MatOfInt;
 import org.opencv.core.MatOfPoint2f;
 import org.opencv.core.Point;
 import org.opencv.core.Scalar;
 import org.opencv.core.Size;
+import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
 import java.util.ArrayList;
@@ -19,6 +22,11 @@ import java.util.Random;
  * note) placed on a cluttered background with random rotation, perspective tilt, scale, shadow,
  * lighting gradient and sensor noise. The exact corners are known, so detection accuracy can be
  * measured automatically.
+ * <p>
+ * {@link #withCaptureArtifacts} adds a second, optional degradation stage modelled on the
+ * sim-to-real augmentation of the Open-SciLay dataset (Kaggle, vafaeii/open-scilay): motion blur,
+ * defocus, ISO sensor grain, global brightness/contrast shift and JPEG compression. It draws from
+ * its own random stream so the base images for a given seed are unchanged when it is off.
  */
 public final class SyntheticCardGenerator {
     private static final int CARD_W = 856, CARD_H = 540; // 85.6 x 54.0 mm * 10
@@ -26,9 +34,19 @@ public final class SyntheticCardGenerator {
     public enum Difficulty { EASY, NORMAL, HARD }
 
     private final Random rnd;
+    private final long seed;
+    private int sampleIndex;
+    private Random artifactRnd;
 
     public SyntheticCardGenerator(long seed) {
         this.rnd = new Random(seed);
+        this.seed = seed;
+    }
+
+    /** Enables the handheld-capture degradation stage (motion blur, grain, exposure, JPEG). */
+    public SyntheticCardGenerator withCaptureArtifacts(long seed) {
+        this.artifactRnd = new Random(seed ^ 0x5C1L);
+        return this;
     }
 
     public List<LabeledSample> generate(int count, int width, int height, Difficulty difficulty) {
@@ -40,6 +58,9 @@ public final class SyntheticCardGenerator {
     }
 
     public LabeledSample generate(String name, int width, int height, Difficulty difficulty) {
+        // Core.randn draws from OpenCV's global RNG, not from rnd: reseed it per sample so a seed
+        // always gives the same images, whatever ran before in the JVM.
+        Core.setRNGSeed((int) (seed * 1_000_003L + sampleIndex++));
         Mat card = drawCard();
         Mat cardMask = roundedMask(CARD_W, CARD_H, 34);
 
@@ -74,6 +95,7 @@ public final class SyntheticCardGenerator {
         Imgproc.GaussianBlur(image, image, new Size(3, 3), 0);
         lighting(image, difficulty == Difficulty.EASY ? 0.1 : (difficulty == Difficulty.NORMAL ? 0.3 : 0.45));
         noise(image, difficulty == Difficulty.HARD ? 9 : 4);
+        if (artifactRnd != null) captureArtifacts(image, artifactRnd);
 
         return new LabeledSample(name, image, Quad.fromUnordered(dst));
     }
@@ -229,5 +251,66 @@ public final class SyntheticCardGenerator {
         image.convertTo(img, CvType.CV_16SC3);
         Core.add(img, n, img);
         img.convertTo(image, CvType.CV_8UC3);
+    }
+
+    // ------------------------------------------------------------------ capture artifacts
+
+    /**
+     * Each artifact is applied independently with its own probability, so samples see a random
+     * mix (as in an Albumentations {@code Compose} of {@code OneOf}/probabilistic transforms).
+     */
+    static void captureArtifacts(Mat image, Random r) {
+        if (r.nextDouble() < 0.5) motionBlur(image, 5 + r.nextInt(11), r.nextDouble() * 180);
+        else if (r.nextDouble() < 0.5) Imgproc.GaussianBlur(image, image, new Size(0, 0), 1.0 + r.nextDouble() * 1.5);
+        if (r.nextDouble() < 0.7) {
+            double alpha = 0.6 + r.nextDouble() * 0.7;          // contrast 0.6..1.3
+            double beta = (r.nextDouble() * 2 - 1) * 45;         // brightness +-45
+            image.convertTo(image, -1, alpha, beta);
+        }
+        if (r.nextDouble() < 0.6) isoNoise(image, 0.6 + r.nextDouble() * 1.2, r.nextDouble() * 6);
+        if (r.nextDouble() < 0.7) jpeg(image, 35 + r.nextInt(46));
+    }
+
+    /** Linear motion-blur PSF: a 1-px line of {@code length} at {@code angleDeg}, normalised to sum 1. */
+    static void motionBlur(Mat image, int length, double angleDeg) {
+        Mat k = Mat.zeros(length, length, CvType.CV_32F);
+        double c = (length - 1) / 2.0, a = Math.toRadians(angleDeg);
+        Point p1 = new Point(c - Math.cos(a) * c, c - Math.sin(a) * c);
+        Point p2 = new Point(c + Math.cos(a) * c, c + Math.sin(a) * c);
+        Imgproc.line(k, p1, p2, new Scalar(1), 1, Imgproc.LINE_AA);
+        Core.divide(k, new Scalar(Core.sumElems(k).val[0]), k);
+        Imgproc.filter2D(image, image, -1, k);
+    }
+
+    /**
+     * ISO grain: luminance (shot) noise whose sigma grows with sqrt(intensity), as for photon
+     * counting, plus a smaller per-channel colour noise.
+     */
+    static void isoNoise(Mat image, double shotGain, double colorSigma) {
+        Mat img = new Mat();
+        image.convertTo(img, CvType.CV_32FC3);
+        Mat gray = new Mat();
+        Imgproc.cvtColor(img, gray, Imgproc.COLOR_BGR2GRAY);
+        Mat sigma = new Mat();
+        Core.sqrt(gray, sigma);
+        Core.multiply(sigma, new Scalar(shotGain), sigma);
+        Mat n = new Mat(gray.size(), CvType.CV_32F);
+        Core.randn(n, 0, 1);
+        Core.multiply(n, sigma, n);
+        Mat n3 = new Mat();
+        Core.merge(List.of(n, n, n), n3);
+        Core.add(img, n3, img);
+        if (colorSigma > 0) {
+            Mat cn = new Mat(img.size(), CvType.CV_32FC3);
+            Core.randn(cn, 0, colorSigma);
+            Core.add(img, cn, img);
+        }
+        img.convertTo(image, CvType.CV_8UC3);
+    }
+
+    static void jpeg(Mat image, int quality) {
+        MatOfByte buf = new MatOfByte();
+        Imgcodecs.imencode(".jpg", image, buf, new MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, quality));
+        Imgcodecs.imdecode(buf, Imgcodecs.IMREAD_COLOR).copyTo(image);
     }
 }

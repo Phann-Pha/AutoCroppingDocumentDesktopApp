@@ -99,6 +99,28 @@ class CandidateSelectorTest {
         assertEquals(card.toString(), CandidateSelector.select(List.of(wrong, right), v, 85.60 / 53.98).orElseThrow().quad().toString());
     }
 
+    /**
+     * Same card and printed photo box, but the whole photo has horizontal motion blur: every edge,
+     * the card's own included, is a ramp, so the card fails the absolute sharpness test that is
+     * meant for drop-shadow rims. Judged relative to the (equally blurred) inner quad it is accepted.
+     */
+    @Test
+    void blurredCardEdgeWinsOverParallelPrintedLine() {
+        Mat img = new Mat(700, 1000, CvType.CV_8UC3, new Scalar(70, 60, 50));
+        Imgproc.rectangle(img, new Point(300, 200), new Point(728, 470), new Scalar(212, 214, 216), -1); // card
+        Imgproc.rectangle(img, new Point(320, 240), new Point(450, 430), new Scalar(150, 150, 150), -1); // photo box
+        Mat kernel = new Mat(1, 9, CvType.CV_32F, new Scalar(1.0 / 9));
+        Imgproc.filter2D(img, img, -1, kernel);
+        Imgproc.GaussianBlur(img, img, new org.opencv.core.Size(0, 0), 1.5);
+        QuadValidator v = idCardValidator(img);
+        Quad card = rect(300, 200, 728, 470), inner = rect(320, 200, 728, 470);
+        assertTrue(v.edgeSupport(card) >= 0.9, "precondition: blurred card edge is still edge-supported " + v.edgeSupport(card));
+        assertTrue(v.edgeSharpness(card) < 0.7, "precondition: blur makes the card edge fail the absolute test " + v.edgeSharpness(card));
+        DetectionResult wrong = new DetectionResult(inner, DetectionMethod.HOUGH, 0.80);
+        DetectionResult right = new DetectionResult(card, DetectionMethod.HOUGH, 0.72);
+        assertEquals(card.toString(), CandidateSelector.select(List.of(wrong, right), v, 85.60 / 53.98).orElseThrow().quad().toString());
+    }
+
     private static Mat shadowScene(int blur) {
         Mat img = new Mat(700, 1000, CvType.CV_8UC3, new Scalar(120, 120, 120));
         Mat shadow = Mat.zeros(700, 1000, CvType.CV_8UC1);
