@@ -54,12 +54,12 @@ class DocumentScannerManagerTest {
     @Test
     void easyAndNormalAccuracy() {
         report("EASY", Difficulty.EASY, 30, 0.90);
-        report("NORMAL", Difficulty.NORMAL, 40, 0.60);
+        report("NORMAL", Difficulty.NORMAL, 40, 0.70);
     }
 
     @Test
     void hardAccuracy() {
-        report("HARD", Difficulty.HARD, 40, 0.40);
+        report("HARD", Difficulty.HARD, 40, 0.50);
     }
 
     private static void report(String label, Difficulty d, int n, double minAccuracy) {

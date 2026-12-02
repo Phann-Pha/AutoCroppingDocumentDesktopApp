@@ -80,6 +80,70 @@ class CandidateSelectorTest {
         assertEquals(DOC.toString(), CandidateSelector.select(List.of(inner, doc, table), v, 0).orElseThrow().quad().toString());
     }
 
+    /**
+     * Card (light grey) whose left edge lies on a white sheet, so that edge is faint, with a grey
+     * photo box printed 20 px inside it. The inner quad (photo-box line as left side) scores higher,
+     * but the slightly larger, fully supported, sharp quad is the card.
+     */
+    @Test
+    void faintCardEdgeWinsOverParallelPrintedLine() {
+        Mat img = new Mat(700, 1000, CvType.CV_8UC3, new Scalar(70, 60, 50));
+        Imgproc.rectangle(img, new Point(0, 100), new Point(340, 650), new Scalar(248, 248, 248), -1); // white sheet
+        Imgproc.rectangle(img, new Point(300, 200), new Point(728, 470), new Scalar(212, 214, 216), -1); // card
+        Imgproc.rectangle(img, new Point(320, 240), new Point(450, 430), new Scalar(150, 150, 150), -1); // photo box
+        QuadValidator v = idCardValidator(img);
+        Quad card = rect(300, 200, 728, 470), inner = rect(320, 200, 728, 470);
+        DetectionResult wrong = new DetectionResult(inner, DetectionMethod.HOUGH, 0.80);
+        DetectionResult right = new DetectionResult(card, DetectionMethod.HOUGH, 0.72);
+        assertTrue(v.edgeSupport(card) >= 0.9, "precondition: faint edge is still edge-supported " + v.edgeSupport(card));
+        assertEquals(card.toString(), CandidateSelector.select(List.of(wrong, right), v, 85.60 / 53.98).orElseThrow().quad().toString());
+    }
+
+    private static Mat shadowScene(int blur) {
+        Mat img = new Mat(700, 1000, CvType.CV_8UC3, new Scalar(120, 120, 120));
+        Mat shadow = Mat.zeros(700, 1000, CvType.CV_8UC1);
+        Imgproc.rectangle(shadow, new Point(316, 216), new Point(744, 486), new Scalar(255), -1);
+        Imgproc.GaussianBlur(shadow, shadow, new org.opencv.core.Size(blur, blur), 0);
+        Mat alpha = new Mat();
+        shadow.convertTo(alpha, CvType.CV_32F, 1 / 255.0);
+        for (int y = 0; y < 700; y++) {
+            for (int x = 0; x < 1000; x++) {
+                double a = alpha.get(y, x)[0];
+                if (a <= 0) continue;
+                double val = 120 * (1 - a) + 40 * a;
+                img.put(y, x, val, val, val);
+            }
+        }
+        Imgproc.rectangle(img, new Point(300, 200), new Point(728, 470), new Scalar(225, 228, 230), -1);
+        return img;
+    }
+
+    /**
+     * A card with a soft drop shadow (offset 16 px). The quad on the shadow's outer rim is slightly
+     * larger and fully edge-supported, but the rim is a soft ramp, so the card must not grow into it.
+     */
+    @Test
+    void cardDoesNotGrowIntoItsDropShadow() {
+        Mat img = shadowScene(19);
+        QuadValidator v = idCardValidator(img);
+        Quad card = rect(300, 200, 728, 470), withShadow = rect(300, 200, 744, 486);
+        assertTrue(v.edgeSupport(withShadow) >= 0.9, "precondition: only the sharpness test can reject it");
+        assertTrue(v.edgeSharpness(withShadow) < 0.7, "shadow rim should be soft: " + v.edgeSharpness(withShadow));
+        assertTrue(v.edgeSharpness(card) > 0.7, "card edge should be sharp: " + v.edgeSharpness(card));
+        DetectionResult right = new DetectionResult(card, DetectionMethod.CONTOUR, 0.80);
+        DetectionResult wrong = new DetectionResult(withShadow, DetectionMethod.HOUGH, 0.78);
+        // No target ratio: the shadow quad's ratio would also be rejected, and this test is about sharpness.
+        assertSame(right, CandidateSelector.select(List.of(right, wrong), v, 0).orElseThrow());
+    }
+
+    private static QuadValidator idCardValidator(Mat img) {
+        Mat gray = new Mat();
+        Imgproc.cvtColor(img, gray, Imgproc.COLOR_BGR2GRAY);
+        Mat edges = EdgeDetector.canny(gray, 20, 60);
+        org.opencv.core.Core.bitwise_or(edges, EdgeDetector.colorCanny(img, 20, 60), edges);
+        return new QuadValidator(DocumentScannerConfig.defaults(), EdgeDetector.dilate(edges, 3, 2), img);
+    }
+
     @Test
     void lowContrastOuterIsRejected() {
         // Same grey on both sides of the outer outline: lines on the table, not an object boundary.

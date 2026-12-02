@@ -18,8 +18,11 @@ import java.util.OptionalDouble;
  * so no closed contour exists.
  * <ol>
  *   <li>Probabilistic Hough transform (Duda &amp; Hart, 1972) on the edge map.</li>
- *   <li>Length-weighted orientation histogram -&gt; two dominant, roughly perpendicular directions
- *       (they are "horizontal" and "vertical" relative to the card, so any rotation works).</li>
+ *   <li>Length-weighted orientation histogram -&gt; up to {@value #ORIENTATION_PAIRS} dominant
+ *       directions, each paired with the strongest roughly perpendicular direction (they are
+ *       "horizontal" and "vertical" relative to the card, so any rotation works). Several pairs are
+ *       needed because straight clutter (a sheet of paper, a table edge) can dominate the
+ *       histogram while the card lies at another angle.</li>
  *   <li>Within each direction, merge collinear segments into line clusters by their offset along
  *       the normal and keep the strongest clusters.</li>
  *   <li>Try every pair of clusters from each direction, intersect the four lines and keep the
@@ -29,6 +32,10 @@ import java.util.OptionalDouble;
 public final class HoughQuadDetector {
     private static final double GROUP_TOLERANCE_DEG = 14;
     private static final int MAX_CLUSTERS = 10;
+    /** Dominant orientation pairs tried. */
+    private static final int ORIENTATION_PAIRS = 3;
+    /** Peaks closer than this (degrees) belong to the same direction. */
+    private static final int PEAK_SEPARATION_DEG = 15;
 
     private record Segment(double x1, double y1, double x2, double y2, double angle, double length) {
         Point mid() {
@@ -71,27 +78,58 @@ public final class HoughQuadDetector {
         for (int a = 0; a < 180; a++) {
             for (int d = -3; d <= 3; d++) smooth[a] += hist[Math.floorMod(a + d, 180)];
         }
-        int theta1 = argmax(smooth, -1, 0);
-        int theta2 = argmax(smooth, theta1, 25); // within 90 +/- 25 degrees of theta1
-        if (theta2 < 0 || smooth[theta2] == 0) return out;
+        List<int[]> pairs = orientationPairs(smooth);
+        if (pairs.isEmpty()) return out;
 
-        List<LineCluster> groupA = clusters(segments, theta1);
-        List<LineCluster> groupB = clusters(segments, theta2);
-        if (groupA.size() < 2 || groupB.size() < 2) return out;
-
-        for (int i = 0; i < groupA.size(); i++) {
-            for (int j = i + 1; j < groupA.size(); j++) {
-                for (int k = 0; k < groupB.size(); k++) {
-                    for (int m = k + 1; m < groupB.size(); m++) {
-                        Quad q = quadFrom(groupA.get(i), groupA.get(j), groupB.get(k), groupB.get(m));
-                        if (q == null) continue;
-                        OptionalDouble s = validator.score(q);
-                        if (s.isPresent()) out.add(new DetectionResult(q, DetectionMethod.HOUGH, s.getAsDouble()));
+        for (int[] pair : pairs) {
+            List<LineCluster> groupA = clusters(segments, pair[0]);
+            List<LineCluster> groupB = clusters(segments, pair[1]);
+            if (groupA.size() < 2 || groupB.size() < 2) continue;
+            for (int i = 0; i < groupA.size(); i++) {
+                for (int j = i + 1; j < groupA.size(); j++) {
+                    for (int k = 0; k < groupB.size(); k++) {
+                        for (int m = k + 1; m < groupB.size(); m++) {
+                            Quad q = quadFrom(groupA.get(i), groupA.get(j), groupB.get(k), groupB.get(m));
+                            if (q == null) continue;
+                            OptionalDouble s = validator.score(q);
+                            if (s.isPresent()) out.add(new DetectionResult(q, DetectionMethod.HOUGH, s.getAsDouble()));
+                        }
                     }
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * Up to {@value #ORIENTATION_PAIRS} (direction, perpendicular direction) pairs: histogram peaks
+     * in decreasing strength, skipping peaks within {@value #PEAK_SEPARATION_DEG} degrees of an
+     * already used direction (on either side of a pair).
+     */
+    static List<int[]> orientationPairs(double[] smooth) {
+        List<int[]> pairs = new ArrayList<>();
+        List<Integer> used = new ArrayList<>();
+        double[] h = smooth.clone();
+        for (int n = 0; n < 180 && pairs.size() < ORIENTATION_PAIRS; n++) {
+            int theta1 = argmax(h, -1, 0);
+            if (theta1 < 0 || h[theta1] <= 0) break;
+            h[theta1] = 0; // consume this peak
+            if (near(used, theta1)) continue;
+            int theta2 = argmax(smooth, theta1, 25); // within 90 +/- 25 degrees of theta1
+            if (theta2 < 0 || smooth[theta2] == 0) continue;
+            pairs.add(new int[]{theta1, theta2});
+            used.add(theta1);
+            used.add(theta2);
+        }
+        return pairs;
+    }
+
+    private static boolean near(List<Integer> used, int theta) {
+        for (int u : used) {
+            int d = Math.abs(u - theta) % 180;
+            if (Math.min(d, 180 - d) < PEAK_SEPARATION_DEG) return true;
+        }
+        return false;
     }
 
     private static int argmax(double[] h, int perpendicularTo, int window) {

@@ -34,6 +34,10 @@ public final class CandidateSelector {
     private static final double MIN_OUTER_SUPPORT = 0.60;
     private static final double MIN_OUTER_CONTRAST = 0.35;
     private static final double RATIO_SLACK = 0.02;
+    private static final double NEAR_DUP_MIN_GAIN = 1.04;
+    private static final double NEAR_DUP_SCORE_DROP = 0.15;
+    private static final double NEAR_DUP_MIN_SUPPORT = 0.90;
+    private static final double MIN_SHARPNESS = 0.70;
 
     private CandidateSelector() {
     }
@@ -67,12 +71,33 @@ public final class CandidateSelector {
                 if (targetAspect > 0 && aspectError(c.quad(), targetAspect) > aspectError(current.quad(), targetAspect) + RATIO_SLACK) continue;
                 if (chosen == null || c.score() > chosen.score()) chosen = c;
             }
+            if (chosen == null && validator != null) chosen = nearDuplicateOuter(candidates, current, best, validator, targetAspect);
             if (chosen != null) {
                 current = chosen;
                 changed = true;
             }
         }
         return Optional.of(current);
+    }
+
+    /** The best-scoring slightly larger quad around {@code current} that passes the near-duplicate test, or null. */
+    private static DetectionResult nearDuplicateOuter(List<DetectionResult> candidates, DetectionResult current,
+                                                      DetectionResult best, QuadValidator validator, double targetAspect) {
+        double currentSupport = validator.edgeSupport(current.quad());
+        DetectionResult chosen = null;
+        for (DetectionResult c : candidates) {
+            double gain = c.quad().area() / current.quad().area();
+            if (gain < NEAR_DUP_MIN_GAIN || gain >= MIN_AREA_GAIN) continue;
+            if (c.score() < best.score() - NEAR_DUP_SCORE_DROP) continue;
+            if (!contains(c.quad(), current.quad())) continue;
+            if (targetAspect > 0 && aspectError(c.quad(), targetAspect) > aspectError(current.quad(), targetAspect) + RATIO_SLACK) continue;
+            double support = validator.edgeSupport(c.quad());
+            if (support < NEAR_DUP_MIN_SUPPORT || support < currentSupport) continue;
+            if (!plausibleOuter(c.quad(), current.quad(), validator)) continue;
+            if (validator.edgeSharpness(c.quad()) < MIN_SHARPNESS) continue;
+            if (chosen == null || c.score() > chosen.score()) chosen = c;
+        }
+        return chosen;
     }
 
     private static boolean plausibleOuter(Quad outer, Quad inner, QuadValidator validator) {

@@ -143,6 +143,25 @@ public final class QuadValidator {
         return out;
     }
 
+    /**
+     * Edge sharpness: for each side, contrast over a narrow +/-2 px probe divided by contrast over
+     * the normal probe; returns the smallest ratio. A real card edge is a step, so both probes see
+     * the same difference (ratio ~1). The rim of a soft drop shadow is a slow ramp, so the narrow
+     * probe sees much less (ratio ~0.5). Sides with almost no contrast count as sharp (ratio 1).
+     */
+    public double edgeSharpness(Quad q) {
+        Point[] p = q.points();
+        Point centroid = centroid(p);
+        double wide = Math.max(3, 0.012 * Math.min(width, height));
+        double min = Double.MAX_VALUE;
+        for (int i = 0; i < 4; i++) {
+            double w = sideContrast(p[i], p[(i + 1) % 4], wide, centroid);
+            if (w < 15) continue;
+            min = Math.min(min, sideContrast(p[i], p[(i + 1) % 4], 2, centroid) / w);
+        }
+        return min == Double.MAX_VALUE ? 1 : min;
+    }
+
     static Point centroid(Point[] p) {
         double cx = 0, cy = 0;
         for (Point c : p) {
