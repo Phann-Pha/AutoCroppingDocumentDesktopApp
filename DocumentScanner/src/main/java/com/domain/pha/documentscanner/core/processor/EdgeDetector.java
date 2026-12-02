@@ -52,6 +52,27 @@ public final class EdgeDetector {
         return out;
     }
 
+    /**
+     * Scales fixed gradient thresholds to the photo's dynamic range: (p99 - p1) / {@value #FULL_RANGE},
+     * clamped to [0.5, 1]. Gradients shrink linearly with contrast, so a washed-out or
+     * under-exposed photo needs proportionally lower Canny thresholds; normal photos keep 1.
+     */
+    public static double contrastFactor(Mat gray) {
+        Mat m = gray.isContinuous() ? gray : gray.clone();
+        byte[] data = new byte[(int) m.total()];
+        m.get(0, 0, data);
+        int[] hist = new int[256];
+        for (byte b : data) hist[b & 0xFF]++;
+        int clip = data.length / 100, lo = 0, hi = 255, acc = 0;
+        while (lo < 255 && (acc += hist[lo]) <= clip) lo++;
+        acc = 0;
+        while (hi > 0 && (acc += hist[hi]) <= clip) hi--;
+        return Math.max(0.5, Math.min(1.0, (hi - lo) / FULL_RANGE));
+    }
+
+    /** Luminance range (p99 - p1) at and above which the thresholds are used unscaled. */
+    private static final double FULL_RANGE = 120;
+
     /** Median of an 8-bit single-channel image via its histogram. */
     public static double median(Mat gray) {
         Mat m = gray.isContinuous() ? gray : gray.clone();

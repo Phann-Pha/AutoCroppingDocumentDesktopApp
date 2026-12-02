@@ -26,7 +26,7 @@ import java.util.List;
  *   --batch &lt;inputDir&gt; &lt;outputDir&gt; [--type ID_CARD|A4_PAPER|ANY]
  *   --generate &lt;outputDir&gt; [count] [EASY|NORMAL|HARD]   mock-card photos + ground_truth.csv
  *   --evaluate &lt;datasetDir&gt; [tolerancePx]              uses ground_truth.csv
- *   --evaluate-synthetic [countPerLevel] [seed]
+ *   --evaluate-synthetic [countPerLevel] [seed] [--artifacts]   (--artifacts: motion blur, grain, exposure, JPEG)
  *   --evaluate-receipts &lt;datasetDir&gt; [overlayDir]     Kaggle receipts (CVAT annotations.xml)
  * </pre>
  */
@@ -82,11 +82,15 @@ public final class Main {
                 return 0;
             }
             case "--evaluate-synthetic" -> {
-                int n = a.size() > 1 ? Integer.parseInt(a.get(1)) : 50;
-                long seed = a.size() > 2 ? Long.parseLong(a.get(2)) : 2026;
+                boolean artifacts = a.contains("--artifacts");
+                List<String> pos = a.stream().filter(x -> !x.startsWith("--")).toList();
+                int n = pos.size() > 0 ? Integer.parseInt(pos.get(0)) : 50;
+                long seed = pos.size() > 1 ? Long.parseLong(pos.get(1)) : 2026;
                 var manager = new DocumentScannerManager(DocumentScannerConfig.defaults().toBuilder().setKeepDebugStages(false).build());
                 for (Difficulty d : Difficulty.values()) {
-                    List<LabeledSample> samples = new SyntheticCardGenerator(seed + d.ordinal()).generate(n, 1280, 960, d);
+                    var gen = new SyntheticCardGenerator(seed + d.ordinal());
+                    if (artifacts) gen.withCaptureArtifacts(seed + d.ordinal());
+                    List<LabeledSample> samples = gen.generate(n, 1280, 960, d);
                     System.out.println("== " + d + " ==");
                     System.out.println(new DetectionEvaluator(manager).evaluate(samples, 12).summary());
                 }
@@ -103,7 +107,7 @@ public final class Main {
                           --batch <inputDir> <outputDir> [--type ID_CARD|A4_PAPER|ANY]
                           --generate <outputDir> [count] [EASY|NORMAL|HARD]
                           --evaluate <datasetDir> [tolerancePx]             (needs ground_truth.csv)
-                          --evaluate-synthetic [countPerLevel] [seed]
+                          --evaluate-synthetic [countPerLevel] [seed] [--artifacts]
                           --evaluate-receipts <datasetDir> [overlayDir]     (Kaggle receipts, annotations.xml)""");
                 return 2;
             }

@@ -106,7 +106,8 @@ public final class DocumentScannerManager {
         Map<String, Mat> maps = contourDetector.candidateMaps(p);
 
         Mat edges = EdgeDetector.autoCanny(p.blurred(), 0.33);
-        Core.bitwise_or(edges, EdgeDetector.colorCanny(p.blurredColor(), 20, 60), edges);
+        double k = EdgeDetector.contrastFactor(p.gray());
+        Core.bitwise_or(edges, EdgeDetector.colorCanny(p.blurredColor(), 20 * k, 60 * k), edges);
         QuadValidator validator = new QuadValidator(config, EdgeDetector.dilate(edges, 3, 2), p.blurredColor());
 
         // Contour candidates first; Hough-line quads cover boundaries that never close into a contour
