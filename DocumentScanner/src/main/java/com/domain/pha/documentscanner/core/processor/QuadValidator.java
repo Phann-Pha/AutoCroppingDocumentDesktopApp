@@ -17,9 +17,23 @@ import java.util.OptionalDouble;
  *       A real card edge separates card from background; a line printed <i>on</i> the card
  *       (rules, photo frame) has card colour on both sides and scores low.</li>
  * </ul>
+ * A document that continues past the photo has one or two sides lying on the image border. Such a
+ * side cannot show an edge or a contrast, so instead of scoring 0 it gets a neutral credit of
+ * {@value #FRAME_SIDE_CREDIT} x the mean of the visible sides (see {@link #frameSides}).
+ * <p>
+ * This applies only to {@link com.domain.pha.documentscanner.core.options.DocumentType#ANY}. Fixed-ratio
+ * types (ID card, A4) are validated and warped with their known proportions, which assumes the whole
+ * document is in view; there a quad running along the border is nearly always the surface under the
+ * document, so it keeps the 0 score (measured on the synthetic card set: crediting it cost 2-3 cards).
  */
 public final class QuadValidator {
+    /** Credit for a side on the image border, relative to the mean of the visible sides. */
+    static final double FRAME_SIDE_CREDIT = 0.85;
+    /** More frame sides than this means the quad is mostly the image border, not a document. */
+    private static final int MAX_FRAME_SIDES = 2;
+
     private final DocumentScannerConfig config;
+    private final boolean creditFrameSides;
     private final int width, height;
     private final byte[] edgeSupport;
     private final byte[] color;
@@ -30,6 +44,7 @@ public final class QuadValidator {
      */
     public QuadValidator(DocumentScannerConfig config, Mat supportMap, Mat bgr) {
         this.config = config;
+        this.creditFrameSides = !config.documentType().hasFixedAspect();
         this.width = supportMap.cols();
         this.height = supportMap.rows();
         Mat m = supportMap.isContinuous() ? supportMap : supportMap.clone();
@@ -71,13 +86,61 @@ public final class QuadValidator {
         Point[] p = q.points();
         Point centroid = centroid(p);
         double offset = Math.max(3, 0.012 * Math.min(width, height));
-        double sum = 0, min = 1;
+        double[] sides = new double[4];
         for (int i = 0; i < 4; i++) {
-            double side = Math.min(1, sideContrast(p[i], p[(i + 1) % 4], offset, centroid) / 120.0);
-            sum += side;
-            min = Math.min(min, side);
+            sides[i] = Math.min(1, sideContrast(p[i], p[(i + 1) % 4], offset, centroid) / 120.0);
         }
-        return 0.6 * (sum / 4) + 0.4 * min;
+        return combine(withFrameCredit(p, sides), 0.6);
+    }
+
+    /** {@code meanWeight * mean + (1 - meanWeight) * weakest side}. */
+    private static double combine(double[] sides, double meanWeight) {
+        double sum = 0, min = 1;
+        for (double v : sides) {
+            sum += v;
+            min = Math.min(min, v);
+        }
+        return meanWeight * (sum / sides.length) + (1 - meanWeight) * min;
+    }
+
+    /**
+     * Replaces the value of each side lying on the image border with {@link #FRAME_SIDE_CREDIT} x the
+     * mean of the other sides. Unchanged for fixed-ratio document types, and when no side, or more than
+     * {@link #MAX_FRAME_SIDES}, is on the border.
+     */
+    private double[] withFrameCredit(Point[] p, double[] sides) {
+        boolean[] frame = frameSides(p);
+        int n = 0;
+        double visible = 0;
+        for (int i = 0; i < 4; i++) {
+            if (frame[i]) n++;
+            else visible += sides[i];
+        }
+        if (!creditFrameSides || n == 0 || n > MAX_FRAME_SIDES) return sides;
+        double credit = FRAME_SIDE_CREDIT * visible / (4 - n);
+        double[] out = sides.clone();
+        for (int i = 0; i < 4; i++) if (frame[i]) out[i] = credit;
+        return out;
+    }
+
+    /** Number of sides lying on the image border (0 = the quad is fully inside the photo). */
+    int frameSideCount(Quad q) {
+        int n = 0;
+        for (boolean f : frameSides(q.points())) if (f) n++;
+        return n;
+    }
+
+    /** Side i (corner i to corner i+1) lies along one image border, within 1.5% of the larger dimension. */
+    boolean[] frameSides(Point[] p) {
+        double m = Math.max(2, 0.015 * Math.max(width, height));
+        boolean[] out = new boolean[4];
+        for (int i = 0; i < 4; i++) {
+            Point a = p[i], b = p[(i + 1) % 4];
+            out[i] = (a.x <= m && b.x <= m) || (a.y <= m && b.y <= m)
+                    || (a.x >= width - 1 - m && b.x >= width - 1 - m)
+                    || (a.y >= height - 1 - m && b.y >= height - 1 - m);
+        }
+        return out;
     }
 
     static Point centroid(Point[] p) {
@@ -128,13 +191,9 @@ public final class QuadValidator {
     /** 0.7 * mean + 0.3 * weakest side, sampled away from (possibly rounded) corners. */
     public double edgeSupport(Quad q) {
         Point[] p = q.points();
-        double sum = 0, min = 1;
-        for (int i = 0; i < 4; i++) {
-            double s = sideSupport(p[i], p[(i + 1) % 4]);
-            sum += s;
-            min = Math.min(min, s);
-        }
-        return 0.7 * (sum / 4) + 0.3 * min;
+        double[] sides = new double[4];
+        for (int i = 0; i < 4; i++) sides[i] = sideSupport(p[i], p[(i + 1) % 4]);
+        return combine(withFrameCredit(p, sides), 0.7);
     }
 
     private double sideSupport(Point a, Point b) {
