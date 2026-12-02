@@ -1,0 +1,80 @@
+package com.domain.pha.documentscanner.core.processor;
+
+import com.domain.pha.documentscanner.core.model.DetectionResult;
+import com.domain.pha.documentscanner.core.model.Quad;
+import org.opencv.core.MatOfPoint2f;
+import org.opencv.core.Point;
+import org.opencv.imgproc.Imgproc;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Chooses the final quad from all valid candidates.
+ * <p>
+ * The highest score alone is not enough: an ID card contains rectangles of its own (photo box,
+ * header band, printed rules) that can be equally well supported by edges. Since the card is the
+ * outermost of these nested rectangles, a candidate that <i>contains</i> the current choice, is
+ * clearly larger, well supported by edges, fits the expected aspect ratio at least as well and is
+ * not much worse in score replaces it.
+ */
+public final class CandidateSelector {
+    private static final double MAX_SCORE_DROP = 0.25;
+    private static final double MIN_AREA_GAIN = 1.25;
+    private static final double MIN_OUTER_SUPPORT = 0.60;
+    private static final double RATIO_SLACK = 0.02;
+
+    private CandidateSelector() {
+    }
+
+    public static Optional<DetectionResult> best(List<DetectionResult> candidates) {
+        return select(candidates, null, 0);
+    }
+
+    /**
+     * @param validator    when given, outer candidates must have edge support >= 0.6
+     * @param targetAspect expected long/short ratio (0 = any); an outer candidate must match it at
+     *                     least as well as the one it replaces, so a card lying on a placemat or a
+     *                     sheet of paper is not swapped for the larger object underneath
+     */
+    public static Optional<DetectionResult> select(List<DetectionResult> candidates, QuadValidator validator,
+                                                   double targetAspect) {
+        Optional<DetectionResult> top = candidates.stream().max(Comparator.comparingDouble(DetectionResult::score));
+        if (top.isEmpty()) return top;
+        DetectionResult best = top.get();
+        DetectionResult current = best;
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            DetectionResult chosen = null;
+            for (DetectionResult c : candidates) {
+                if (c.score() < best.score() - MAX_SCORE_DROP) continue;
+                if (c.quad().area() < MIN_AREA_GAIN * current.quad().area()) continue;
+                if (!contains(c.quad(), current.quad())) continue;
+                if (validator != null && validator.edgeSupport(c.quad()) < MIN_OUTER_SUPPORT) continue;
+                if (targetAspect > 0 && aspectError(c.quad(), targetAspect) > aspectError(current.quad(), targetAspect) + RATIO_SLACK) continue;
+                if (chosen == null || c.score() > chosen.score()) chosen = c;
+            }
+            if (chosen != null) {
+                current = chosen;
+                changed = true;
+            }
+        }
+        return Optional.of(current);
+    }
+
+    private static double aspectError(Quad q, double target) {
+        return Math.abs(q.aspectRatio() - target) / target;
+    }
+
+    /** True if every corner of {@code inner} lies inside {@code outer} (with a 4% tolerance). */
+    static boolean contains(Quad outer, Quad inner) {
+        MatOfPoint2f poly = outer.toMat();
+        double tol = 0.04 * Math.max(outer.width(), outer.height());
+        for (Point p : inner.points()) {
+            if (Imgproc.pointPolygonTest(poly, p, true) < -tol) return false;
+        }
+        return true;
+    }
+}
