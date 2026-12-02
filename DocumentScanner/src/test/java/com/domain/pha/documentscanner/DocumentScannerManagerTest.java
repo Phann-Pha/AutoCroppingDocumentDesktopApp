@@ -54,7 +54,7 @@ class DocumentScannerManagerTest {
     @Test
     void easyAndNormalAccuracy() {
         report("EASY", Difficulty.EASY, 30, 0.90);
-        report("NORMAL", Difficulty.NORMAL, 40, 0.70);
+        report("NORMAL", Difficulty.NORMAL, 40, 0.75);
     }
 
     @Test
