@@ -19,10 +19,11 @@ the perspective, and exports a clean, straightened crop. Built for the DIPA cour
 
 ---
 
-## Real-photo benchmark (Kaggle receipts)
+## Real-photo benchmark (Kaggle receipts, supplementary)
 
-The branch `test/kaggle-receipts-dataset` adds a loader and benchmark for the Kaggle
-*OCR Receipts Text Detection* dataset (20 annotated photos, CC BY-NC-ND 4.0, not committed).
+A loader and benchmark for the Kaggle *OCR Receipts Text Detection* dataset (20 annotated photos,
+CC BY-NC-ND 4.0, not committed) are included as an extra check on real photos. They are outside the
+proposal's ID-card scope and are not used to tune the ID-card pipeline.
 Run `scripts/download_receipts_dataset.sh`, then `--evaluate-receipts <dir> [overlayDir]`.
 Results and review: [`docs/datasets/kaggle-ocr-receipts.md`](docs/datasets/kaggle-ocr-receipts.md).
 
@@ -94,10 +95,10 @@ else r = scanner.adjust(r, myCorners);            // manual corners
 | 3 | Edge / binary maps | auto-threshold Canny, fixed Canny, per-channel colour Canny, Otsu (both polarities), morphological gradient, global **threshold sweep** | Canny (1986); multi-threshold contour search from Irimia et al. (2022), *Official Document Identification…* |
 | 4 | Noise removal | **two-pass connected-component labeling** (8-connectivity, union-find equivalences) removes tiny blobs | Lec 02: adjacency, connectivity, CCL |
 | 5 | Contours → quads | `findContours` → convex hull → `approxPolyDP` (4 vertices); 4-vertex subsets when a touching object adds vertices; `minAreaRect` for very rectangular hulls; robust **line fit per side** to recover the virtual corners of rounded cards | proposal §2.1 |
-| 6 | Hough fallback | `HoughLinesP` → two dominant orientations → collinear line clusters → every pair of pairs intersected | Duda & Hart (1972), proposal §3.3 |
+| 6 | Hough fallback | `HoughLinesP` → up to 3 dominant orientation pairs → collinear line clusters → every pair of pairs intersected | Duda & Hart (1972), proposal §3.3 |
 | 7 | Validation | convex, angles 45–135°, area ≥ 4 %, **aspect ratio 1.586 ± 20 %** | ISO/IEC 7810 ID-1, proposal §2.4 |
-| 8 | Scoring | edge support (35 %), inside/outside **boundary contrast** (30 %), √area (25 %), ratio fit (10 %) | — |
-| 9 | Card vs printed rectangles | prefer a well-supported candidate that **contains** the best one, is ≥ 25 % larger and fits the ratio at least as well (rejects photo box, header band, printed rules) | — |
+| 8 | Scoring | edge support (35 %), inside/outside **boundary contrast** (30 %), √area (25 %), ratio fit (10 %), −0.06 per **shading side** (brightness step without a chromaticity change) | intrinsic images I = A × S (Tappen et al., 2005) |
+| 9 | Card vs printed rectangles | prefer a well-supported candidate that **contains** the best one, is ≥ 25 % larger and fits the ratio at least as well (rejects photo box, header band, printed rules); 4–25 % larger near-duplicates only with edge support ≥ 0.9 and **sharp** sides (rejects drop-shadow rims) | — |
 | 10 | Side snapping | each side's endpoints shifted ±6 px to maximise a narrow colour step across the edge, then sides re-intersected | — |
 | 11 | Perspective transform | `getPerspectiveTransform` + `warpPerspective` (cubic) to 1012 × 638; portrait detections are rotated to landscape | proposal §2.2 |
 | 12 | Manual correction / export | draggable corners, JPEG/PNG/BMP export | proposal §3.3 |
@@ -126,7 +127,8 @@ Command-line modes (`./gradlew :app:installDist`, then `app/build/install/app/bi
 --batch <inputDir> <outputDir> [--type ID_CARD|A4_PAPER|ANY]
 --generate <outputDir> [count] [EASY|NORMAL|HARD]     mock-card photos + ground_truth.csv
 --evaluate <datasetDir> [tolerancePx]                 needs ground_truth.csv
---evaluate-synthetic [countPerLevel] [seed]
+--evaluate-synthetic [countPerLevel] [seed] [--artifacts]   --artifacts adds blur, noise, JPEG, exposure
+--evaluate-receipts <datasetDir> [overlayDir]         supplementary Kaggle receipts benchmark
 ```
 
 On macOS, the first webcam use asks for camera permission for your terminal or IDE.
@@ -145,16 +147,20 @@ Results on held-out seeds (`--evaluate-synthetic 50 2026`, 50 images per level):
 
 | Level | Scene | Correct | Mean time |
 |---|---|---|---|
-| EASY | ≤ 15° rotation, slight tilt, little clutter | **96 %** | 34 ms |
-| NORMAL | ≤ 35° rotation, 6 % corner jitter, shadows, more clutter | **56 %** | 36 ms |
-| HARD | any rotation, 9 % jitter, heavy clutter, low-contrast backgrounds | **32 %** | 43 ms |
+| EASY | ≤ 15° rotation, slight tilt, little clutter | **96 %** | 36 ms |
+| NORMAL | ≤ 35° rotation, 6 % corner jitter, shadows, more clutter | **84 %** | 38 ms |
+| HARD | any rotation, 9 % jitter, heavy clutter, low-contrast backgrounds | **52 %** | 45 ms |
+
+How each change contributed is documented in
+[`docs/evaluation/detection-improvements.md`](docs/evaluation/detection-improvements.md).
 
 The main failure modes are:
 * the card edge sits on a background of almost the same colour (e.g. a white card on white paper)
 * strong perspective distorts the measured side ratio, so a rectangle printed inside the card fits 1.586 better than the card itself
 
-Every correct detection in a probe run scored at least 0.70. Results below
-`ScanResult.REVIEW_THRESHOLD` (0.72) are flagged for review in the GUI and in batch mode.
+Results below `ScanResult.REVIEW_THRESHOLD` (0.72) are flagged for review in the GUI and in batch
+mode. On 450 mock photos (seeds 2026, 7777, 4242) this flags 79 % of the wrong detections and 13 % of
+the correct ones.
 
 To evaluate **real photos**, put them in a folder with a `ground_truth.csv` file:
 
@@ -174,6 +180,7 @@ Then run `--evaluate <folder> 15`, or use *Tools → Evaluate on labelled folder
 * Gonzalez, R. C., & Woods, R. E. *Digital Image Processing*, 3rd ed. (`docs/refs`).
 * Irimia, C. et al. (2022). Official Document Identification and Data Extraction using Templates and OCR. *Procedia CS* 207 (`docs/refs`).
 * Carta, S. et al. (2024). An End-to-End OCR-Free Solution for Identity Document Information Extraction. *Procedia CS* 246 (`docs/refs`): downstream use of the crops.
+* Tappen, M. F., Freeman, W. T., & Adelson, E. H. (2005). Recovering Intrinsic Images from a Single Image. *IEEE TPAMI* 27(9).
 * ISO/IEC 7810:2019, Identification cards — Physical characteristics.
 * Kor Sokchea, DIPA lectures 01–03 (`docs/lecture`).
 
