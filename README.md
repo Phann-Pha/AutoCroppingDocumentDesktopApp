@@ -1,8 +1,7 @@
 # Auto-Crop ID — Document / National ID Card Auto-Cropping
 
 A Java desktop app (Swing + OpenCV) that finds a National ID card in a casual photo, corrects
-the perspective, and exports a clean, straightened crop. Built for the DIPA course project
-(see `docs/proposal/Auto_Cropping_ID_Card_Proposal.pdf`).
+the perspective, and exports a clean, straightened crop. Built for the DIPA course project.
 
 ---
 
@@ -25,13 +24,12 @@ A loader and benchmark for the Kaggle *OCR Receipts Text Detection* dataset (20 
 CC BY-NC-ND 4.0, not committed) are included as an extra check on real photos. They are outside the
 proposal's ID-card scope and are not used to tune the ID-card pipeline.
 Run `scripts/download_receipts_dataset.sh`, then `--evaluate-receipts <dir> [overlayDir]`.
-Results and review: [`docs/datasets/kaggle-ocr-receipts.md`](docs/datasets/kaggle-ocr-receipts.md).
 
 ---
 
 ## Project structure
 
-The layout follows the reference SDK structure (`docs/simple_structure`): an `app` module
+The layout follows a reference SDK structure: an `app` module
 for the UI and a reusable `DocumentScanner` library module.
 
 ```
@@ -59,7 +57,7 @@ AutoCroppingDocumentDesktopApp
 │       ├── core/evaluation/               SyntheticCardGenerator, DetectionEvaluator, EvaluationReport
 │       └── exceptions/                    DocumentScannerException
 │
-└── docs/                                  proposal, lectures, reference papers
+└── scripts/                               dataset download helper
 ```
 
 ### Architecture
@@ -151,9 +149,6 @@ Results on held-out seeds (`--evaluate-synthetic 50 2026`, 50 images per level):
 | NORMAL | ≤ 35° rotation, 6 % corner jitter, shadows, more clutter | **84 %** | 38 ms |
 | HARD | any rotation, 9 % jitter, heavy clutter, low-contrast backgrounds | **52 %** | 45 ms |
 
-How each change contributed is documented in
-[`docs/evaluation/detection-improvements.md`](docs/evaluation/detection-improvements.md).
-
 The main failure modes are:
 * the card edge sits on a background of almost the same colour (e.g. a white card on white paper)
 * strong perspective distorts the measured side ratio, so a rectangle printed inside the card fits 1.586 better than the card itself
@@ -177,12 +172,12 @@ Then run `--evaluate <folder> 15`, or use *Tools → Evaluate on labelled folder
 
 * Canny, J. (1986). A Computational Approach to Edge Detection. *IEEE TPAMI* 8(6).
 * Duda, R. O., & Hart, P. E. (1972). Use of the Hough Transformation to Detect Lines and Curves in Pictures. *CACM* 15(1).
-* Gonzalez, R. C., & Woods, R. E. *Digital Image Processing*, 3rd ed. (`docs/refs`).
-* Irimia, C. et al. (2022). Official Document Identification and Data Extraction using Templates and OCR. *Procedia CS* 207 (`docs/refs`).
-* Carta, S. et al. (2024). An End-to-End OCR-Free Solution for Identity Document Information Extraction. *Procedia CS* 246 (`docs/refs`): downstream use of the crops.
+* Gonzalez, R. C., & Woods, R. E. *Digital Image Processing*, 3rd ed.
+* Irimia, C. et al. (2022). Official Document Identification and Data Extraction using Templates and OCR. *Procedia CS* 207.
+* Carta, S. et al. (2024). An End-to-End OCR-Free Solution for Identity Document Information Extraction. *Procedia CS* 246 Downstream use of the crops.
 * Tappen, M. F., Freeman, W. T., & Adelson, E. H. (2005). Recovering Intrinsic Images from a Single Image. *IEEE TPAMI* 27(9).
 * ISO/IEC 7810:2019, Identification cards — Physical characteristics.
-* Kor Sokchea, DIPA lectures 01–03 (`docs/lecture`).
+* Kor Sokchea, DIPA lectures 01–03.
 
 ## Author
 

@@ -103,7 +103,7 @@ class ReceiptDatasetTest {
             if (e.getKey().equals("ANY")) any = r;
         }
         System.out.println(summary);
-        // Regression floor: 9/20 before the frame-aware selector fix (docs/datasets/kaggle-ocr-receipts.md).
+        // Regression floor: 9/20 before the frame-aware selector fix.
         assertTrue(any.passed() >= 14, "ANY config regressed on real receipts:\n" + any.table());
     }
 }
